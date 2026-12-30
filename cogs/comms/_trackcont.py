@@ -797,7 +797,6 @@ class FilterSelect(ui.Select):
                 ephemeral=True
             )
 
-
             try:
                 await interaction.channel.send(f"*{interaction.user.name} cleared filters*")
             except Exception:
