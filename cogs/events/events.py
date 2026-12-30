@@ -68,6 +68,8 @@ class EventHandlers(commands.Cog):
             "requested_by": requester_name,
             "current_duration": current_pos,
             "total_duration": total_duration if not is_stream else "LIVE",
+            "position_ms": 0,
+            "duration_ms": int(track.duration) if track.duration and not is_stream else 0,
             "mode": mode.title(),
             "uri": track.uri
         }
@@ -130,7 +132,14 @@ class EventHandlers(commands.Cog):
             artwork = await download_track_artwork(player.current)
             artwork_file = discord.File(artwork, filename="artwork.png") if artwork else None
 
-            view = TrackView(self.bot, player, guild.owner, track_data, bool(artwork_file))
+            view = TrackView(
+                self.bot,
+                player,
+                guild.owner,
+                track_data,
+                bool(artwork_file),
+                wait_for_position_update=True,
+            )
 
             if artwork_file:
                 message = await channel.send(view=view, file=artwork_file)

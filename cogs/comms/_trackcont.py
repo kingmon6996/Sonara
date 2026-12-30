@@ -806,7 +806,15 @@ class FilterSelect(ui.Select):
 
 
 class TrackView(ui.LayoutView):
-    def __init__(self, bot, player, author, track_data=None, has_artwork=False):
+    def __init__(
+        self,
+        bot,
+        player,
+        author,
+        track_data=None,
+        has_artwork=False,
+        wait_for_position_update=False,
+    ):
         super().__init__(timeout=14.5 * 60)
         self.bot = bot
         self.player = player
@@ -819,6 +827,8 @@ class TrackView(ui.LayoutView):
         self.message = None
         self.update_task = None
         self.current_track_id = player.current.uri if player.current else None
+        self.position_timestamp = player.position_timestamp
+        self.wait_for_position_update = wait_for_position_update
 
 
         self.previous_button_states = {
@@ -842,23 +852,29 @@ class TrackView(ui.LayoutView):
 
         try:
             if self.player.current:
-                current_pos = format_duration(self.player.position)
-                total_duration = format_duration(int(self.player.current.duration)) if self.player.current.duration else "00:00"
+                position_is_fresh = True
+                if self.wait_for_position_update:
+                    current_timestamp = self.player.position_timestamp
+                    position_is_fresh = current_timestamp != self.position_timestamp
+                    if position_is_fresh:
+                        self.wait_for_position_update = False
+                        self.position_timestamp = current_timestamp
 
+                if position_is_fresh:
+                    current_pos = format_duration(self.player.position)
+                    total_duration = format_duration(int(self.player.current.duration)) if self.player.current.duration else "00:00"
+                    self.track_data.update({
+                        "current_duration": current_pos,
+                        "total_duration": total_duration,
+                        "position_ms": self.player.position,
+                        "duration_ms": int(self.player.current.duration) if self.player.current.duration else 0,
+                    })
 
-                self.track_data.update({
-                    "current_duration": current_pos,
-                    "total_duration": total_duration,
-                    "position_ms": self.player.position,
-                    "duration_ms": int(self.player.current.duration) if self.player.current.duration else 0,
-                })
-
-
-                for item in self.main_container.children:
-                    if isinstance(item, self.MainContainer.DurationData):
-                        item.update_data(self.track_data)
-                    elif isinstance(item, self.MainContainer.SongDetails):
-                        item.update_data(self.track_data)
+                    for item in self.main_container.children:
+                        if isinstance(item, self.MainContainer.DurationData):
+                            item.update_data(self.track_data)
+                        elif isinstance(item, self.MainContainer.SongDetails):
+                            item.update_data(self.track_data)
 
 
                 self.update_button_states()
@@ -997,8 +1013,8 @@ class TrackView(ui.LayoutView):
 
 
                 if duration_ms > 0:
-                    progress = (position_ms / duration_ms) * 100
-                    filled_bars = int((progress / 100) * 20)
+                    progress = max(0, min(position_ms / duration_ms, 1))
+                    filled_bars = int(progress * 20)
                 else:
                     filled_bars = 0
 
