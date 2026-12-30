@@ -22,7 +22,6 @@ import io
 import json
 import time
 from manage import format_duration
-from ._card import create_card, shorten_title, resize_and_round
 from lavalink.filters import Timescale, Equalizer, LowPass, Tremolo, Vibrato, Rotation, Distortion, ChannelMix, Karaoke
 
 def load_emojis():
@@ -807,7 +806,7 @@ class FilterSelect(ui.Select):
 
 
 class TrackView(ui.LayoutView):
-    def __init__(self, bot, player, author, track_data=None, card_file=None):
+    def __init__(self, bot, player, author, track_data=None, has_artwork=False):
         super().__init__(timeout=14.5 * 60)
         self.bot = bot
         self.player = player
@@ -816,7 +815,7 @@ class TrackView(ui.LayoutView):
         self.author = author
         self.confirmed = None
         self.track_data = track_data or {}
-        self.card_file = card_file
+        self.has_artwork = has_artwork
         self.message = None
         self.update_task = None
         self.current_track_id = player.current.uri if player.current else None
@@ -824,10 +823,9 @@ class TrackView(ui.LayoutView):
 
         self.previous_button_states = {
             "skip_disabled": True,
-            "shuffle_disabled": True,
         }
 
-        self.main_container = self.MainContainer(self.category, self.duration, self.author, self, self.track_data, self.card_file, self.player)
+        self.main_container = self.MainContainer(self.category, self.duration, self.author, self, self.track_data, self.has_artwork, self.player)
         self.add_item(self.main_container)
 
     def can_use_controls(self, interaction: discord.Interaction) -> bool:
@@ -846,13 +844,11 @@ class TrackView(ui.LayoutView):
             if self.player.current:
                 current_pos = format_duration(self.player.position)
                 total_duration = format_duration(int(self.player.current.duration)) if self.player.current.duration else "00:00"
-                current_vol = getattr(self.player, 'volume', 100)
 
 
                 self.track_data.update({
                     "current_duration": current_pos,
                     "total_duration": total_duration,
-                    "current_volume": current_vol,
                     "position_ms": self.player.position,
                     "duration_ms": int(self.player.current.duration) if self.player.current.duration else 0,
                 })
@@ -861,7 +857,7 @@ class TrackView(ui.LayoutView):
                 for item in self.main_container.children:
                     if isinstance(item, self.MainContainer.DurationData):
                         item.update_data(self.track_data)
-                    elif isinstance(item, self.MainContainer.VolumeData):
+                    elif isinstance(item, self.MainContainer.SongDetails):
                         item.update_data(self.track_data)
 
 
@@ -880,7 +876,6 @@ class TrackView(ui.LayoutView):
 
         new_states = {
             "skip_disabled": not has_queue,
-            "shuffle_disabled": not has_queue,
         }
 
 
@@ -893,8 +888,6 @@ class TrackView(ui.LayoutView):
                 for button in item.children:
                     if isinstance(button, SkipButton):
                         button.disabled = new_states["skip_disabled"]
-                    elif isinstance(button, ShuffleButton):
-                        button.disabled = new_states["shuffle_disabled"]
 
 
         self.previous_button_states = new_states
@@ -959,46 +952,31 @@ class TrackView(ui.LayoutView):
 
 
     class MainContainer(ui.Container):
-        def __init__(self, category, duration, author, view, track_data, card_file, player):
+        def __init__(self, category, duration, author, view, track_data, has_artwork, player):
             super().__init__()
             self.category = category
             self.duration = duration
             self.author = author
             self.root_view = view
             self.track_data = track_data
-            self.card_file = card_file
+            self.has_artwork = has_artwork
             self.player = player
 
-            self.add_item(self.SongDetails(self.root_view, self.track_data))
-            if self.card_file:
-                self.add_item(discord.ui.MediaGallery(
-                    discord.MediaGalleryItem(
-                        media="attachment://card.png",
-                        ),
+            song_details = self.SongDetails(self.root_view, self.track_data)
+            if self.has_artwork:
+                self.add_item(ui.Section(
+                    song_details,
+                    accessory=ui.Thumbnail(media="attachment://artwork.png"),
                 ))
-                self.add_item(discord.ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-
+            else:
+                self.add_item(song_details)
 
             self.add_item(self.DurationData(self.root_view, self.track_data))
-            self.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-            self.add_item(self.VolumeData(self.root_view, self.track_data))
-            self.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-            self.add_item(discord.ui.ActionRow(FilterSelect(self.player, self.player, self.root_view)))
-            self.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
-            self.add_item(discord.ui.ActionRow(
-                RewindButton(self.player, self.player, self.root_view),
-                SpeedButton(self.player, self.player, self.root_view),
-                VolumeUpButton(self.player, self.player, self.root_view),
-                ReplayButton(self.player, self.player, self.root_view),
-                ForwardButton(self.player, self.player, self.root_view),
-            ))
             self.add_item(ui.Separator(visible=True, spacing=discord.SeparatorSpacing.small))
             self.add_item(discord.ui.ActionRow(
                 PauseResumeButton(self.player, self.player, self.root_view),
                 DisconnectButton(self.player, self.player, self.root_view),
                 SkipButton(self.player, self.player, self.root_view),
-                ShuffleButton(self.player, self.player, self.root_view),
-                SaveButton(self.player, self.player, self.root_view),
             ))
         def recreate_sections(self, track_data):
             self.song_details.update_data(track_data)
@@ -1041,35 +1019,6 @@ class TrackView(ui.LayoutView):
                 self.track_data = track_data
                 self.update_display()
 
-        class VolumeData(ui.TextDisplay):
-            def __init__(self, root_view, track_data):
-                super().__init__(content="")
-                self.root_view = root_view
-                self.track_data = track_data
-                self.update_display()
-
-            def update_display(self):
-                current_volume = self.track_data.get("current_volume", 100)
-
-                full_bars = current_volume // 10
-                remainder = current_volume % 10
-                has_half_bar = remainder >= 5
-                empty_bars = 20 - full_bars - (1 if has_half_bar else 0)
-
-                low_icon = EMOJIS.get("lowvolicon", "")
-                high_icon = EMOJIS.get("highvolicon", "")
-                full_bar = EMOJIS.get("volbarhigh", "█")
-                half_bar = EMOJIS.get("volbarmid", "▌")
-                empty_bar = EMOJIS.get("volbarlow", "░")
-
-                bars = (full_bar * full_bars) + (half_bar if has_half_bar else "") + (empty_bar * empty_bars)
-
-                self.content = f"{low_icon} ⠀⠀⠀ {bars} ⠀⠀ {high_icon} `{current_volume}%`"
-
-            def update_data(self, track_data):
-                self.track_data = track_data
-                self.update_display()
-
         class SongDetails(ui.TextDisplay):
             def __init__(self, root_view, track_data):
                 super().__init__(content="")
@@ -1079,9 +1028,14 @@ class TrackView(ui.LayoutView):
 
             def update_display(self):
                 song_name = self.track_data.get("name", "Unknown")
+                author = self.track_data.get("author", "Unknown")
+                requested_by = self.track_data.get("requested_by", "Unknown")
+                duration = self.track_data.get("total_duration", "LIVE")
                 self.content = (
-                    f"## {EMOJIS.get('nowplaying', '')} Now Playing: "
-                    f"[{song_name}]({self.track_data.get('uri', '')})"
+                    f"## {EMOJIS.get('nowplaying', '')} [{song_name}]({self.track_data.get('uri', '')})\n"
+                    f"**Artist:** {author}\n"
+                    f"**Requested by:** {requested_by}\n"
+                    f"**Duration:** {duration}"
                 )
 
             def update_data(self, track_data):

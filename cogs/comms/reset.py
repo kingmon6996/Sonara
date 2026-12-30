@@ -16,9 +16,7 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
-import requests
 from typing import TYPE_CHECKING
 
 import discord
@@ -28,7 +26,7 @@ from discord.ext import commands
 import lavalink
 from decorators import ensure_voice
 from cogs.comms._trackcont import TrackView
-from cogs.comms._card import create_card, shorten_title, resize_and_round
+from cogs.comms._artwork import download_track_artwork
 from manage import Error, Success, get_embed_color, format_duration
 from cogs.functions import load_emojis
 
@@ -86,36 +84,6 @@ class ResetCommand(commands.Cog):
     def __init__(self, bot: Bot):
         self.bot: Bot = bot
 
-    def _create_card_file(self, track, requester_id: int) -> io.BytesIO | None:
-
-        if not hasattr(track, 'artwork_url') or not track.artwork_url:
-            return None
-
-        try:
-
-            bytes_content = requests.get(track.artwork_url).content
-            if not bytes_content:
-                return None
-
-
-            rounded_bytes = resize_and_round(bytes_content)
-
-
-            result_bytes = create_card(
-                image_bytes=rounded_bytes,
-                background_path="data/background.png",
-                heading=shorten_title(f"{track.title}"),
-                author=track.author,
-                player=f"User #{requester_id}" if requester_id else "Unknown",
-                time_text=format_duration(int(track.duration)) if track.duration else "LIVE"
-            )
-
-            return io.BytesIO(result_bytes)
-
-        except Exception as e:
-            logging.error(f"Error creating card file for {track.title}: {e}")
-            return None
-
     @app_commands.command(name="reset", description="Reset the Music Player View.")
     async def reset(self, interaction: discord.Interaction):
         await interaction.response.defer()
@@ -153,8 +121,13 @@ class ResetCommand(commands.Cog):
                 return Error(f"{EMOJIS.get('failure', '')} The original channel is no longer available.")
 
 
-            if hasattr(self.bot, 'player_views') and guild.id in self.bot.player_views:
-                old_view = self.bot.player_views[guild.id]
+            old_view = getattr(self.bot, "player_views", {}).get(guild.id)
+            previous_requester = (
+                old_view.track_data.get("requested_by")
+                if old_view and hasattr(old_view, "track_data")
+                else None
+            )
+            if old_view:
                 if hasattr(old_view, 'message') and old_view.message:
                     try:
                         await old_view.message.delete()
@@ -163,25 +136,28 @@ class ResetCommand(commands.Cog):
 
 
             requester_id = self.bot.player_info.get(guild.id, {}).get("user_id", 0)
+            requester = guild.get_member(requester_id) if requester_id else None
+            requester_name = previous_requester or (requester.display_name if requester else "Unknown")
+            if requester_id and not requester:
+                requester_name = previous_requester or f"User #{requester_id}"
             track_data = {
                 "name": player.current.title,
                 "author": player.current.author,
                 "uri": player.current.uri,
-                "requested_by": f"User #{requester_id}" if requester_id else "Unknown",
-                "current_duration": "00:00",
-                "total_duration": "00:00",
-                "current_volume": getattr(player, 'volume', 100),
+                "requested_by": requester_name,
+                "current_duration": format_duration(player.position),
+                "total_duration": format_duration(int(player.current.duration)) if player.current.duration else "LIVE",
                 "position_ms": player.position,
                 "duration_ms": int(player.current.duration) if player.current.duration else 0,
             }
 
-            image = self._create_card_file(player.current, requester_id)
-            card_file = discord.File(image, filename="card.png") if image else None
+            artwork = await download_track_artwork(player.current)
+            artwork_file = discord.File(artwork, filename="artwork.png") if artwork else None
 
-            view = TrackView(self.bot, player, guild.owner, track_data, image if card_file else None)
+            view = TrackView(self.bot, player, guild.owner, track_data, bool(artwork_file))
 
-            if card_file:
-                message = await channel.send(view=view, file=card_file)
+            if artwork_file:
+                message = await channel.send(view=view, file=artwork_file)
             else:
                 message = await channel.send(view=view)
 

@@ -117,6 +117,12 @@ Keep the process running to keep the bot online. Stop it with `Ctrl+C`.
 | `/disconnect` | Stop playback and disconnect. |
 | `/stop` | Stop playback and clear the queue while staying connected. |
 | `/reset` | Recreate the player controls in the original text channel. |
+| `/volume <level>` | Set the volume from 1% to 200%. |
+| `/speed <rate>` | Set playback speed from 0.5x to 2x. |
+| `/rewind [seconds]` / `/forward [seconds]` | Seek backward or forward (10 seconds by default). |
+| `/replay` | Queue the current song to play again. |
+| `/shuffle` | Shuffle the queued songs. |
+| `/filter <effect>` | Apply a filter or choose **Reset** to clear filters. |
 | `/ping` | Check bot latency. |
 | `/help` | List help topics; optionally select a command for more details. |
 | `/playlist create <name> [description]` | Create a personal playlist. Names are limited to 30 characters. |

@@ -18,15 +18,13 @@ import asyncio
 import json
 import logging
 from typing import TYPE_CHECKING
-import io
-import requests
 
 import discord
 from discord.ext import commands
 
 import lavalink
 from cogs.comms._trackcont import TrackView
-from cogs.comms._card import create_card, shorten_title, resize_and_round
+from cogs.comms._artwork import download_track_artwork
 from lavalink.events import (
     NodeReadyEvent,
     PlayerErrorEvent,
@@ -45,47 +43,6 @@ class EventHandlers(commands.Cog):
         self.bot: Bot = bot
         if self.bot.lavalink:
             self.bot.lavalink.add_event_hooks(self)
-
-    async def _create_card_file(self, track, requester_id: int) -> discord.File | None:
-        if not hasattr(track, 'artwork_url') or not track.artwork_url:
-            logging.debug(f"No artwork URL for track: {track.title if track else 'Unknown'}")
-            return None
-
-        try:
-            requester_name = "Unknown"
-            if requester_id:
-                try:
-                    user = self.bot.get_user(int(requester_id))
-                    if user:
-                        requester_name = user.name
-                    else:
-                        user = await self.bot.fetch_user(int(requester_id))
-                        requester_name = user.name
-                except Exception as e:
-                    logging.warning(f"Failed to fetch user {requester_id}: {e}")
-                    requester_name = f"User #{requester_id}"
-
-            bytes_content = requests.get(track.artwork_url).content
-            if not bytes_content:
-                logging.warning(f"Empty artwork content for: {track.title}")
-                return None
-
-            rounded_bytes = resize_and_round(bytes_content)
-
-            result_bytes = create_card(
-                image_bytes=rounded_bytes,
-                background_path="data/background.png",
-                heading=shorten_title(f"{track.title}"),
-                author=track.author,
-                player=requester_name,
-                time_text=format_duration(int(track.duration)) if track.duration else "LIVE"
-            )
-            logging.debug(f"Card file created successfully for: {track.title}")
-            return io.BytesIO(result_bytes)
-
-        except Exception as e:
-            logging.error(f"Error creating card file for {track.title}: {e}")
-            return None
 
     async def _get_track_data(self, track, requester_id: int) -> dict:
         if not track:
@@ -111,7 +68,6 @@ class EventHandlers(commands.Cog):
             "requested_by": requester_name,
             "current_duration": current_pos,
             "total_duration": total_duration if not is_stream else "LIVE",
-            "current_volume": 100,
             "mode": mode.title(),
             "uri": track.uri
         }
@@ -171,14 +127,13 @@ class EventHandlers(commands.Cog):
         try:
             track_data = await self._get_track_data(player.current, requester_id)
 
-            image = await self._create_card_file(player.current, requester_id)
+            artwork = await download_track_artwork(player.current)
+            artwork_file = discord.File(artwork, filename="artwork.png") if artwork else None
 
-            card_file = discord.File(image, filename="card.png") if image else None
+            view = TrackView(self.bot, player, guild.owner, track_data, bool(artwork_file))
 
-            view = TrackView(self.bot, player, guild.owner, track_data, image if card_file else None)
-
-            if card_file:
-                message = await channel.send(view=view, file=card_file)
+            if artwork_file:
+                message = await channel.send(view=view, file=artwork_file)
             else:
                 message = await channel.send(view=view)
 
